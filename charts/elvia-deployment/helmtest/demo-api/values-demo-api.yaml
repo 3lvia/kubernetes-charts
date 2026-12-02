@@ -28,41 +28,43 @@ service:
   elviaNetworkOnly: false
   path: /demo-api
 
+
+#Variants for settinng multiple ingress paths. 
 #Added PATHs - relative to top level ingress path (/demo-api)
-ingress:
-  subdomain: core
-  elviaNetworkOnly: false
-  path: /demo-api
-  paths:
-    - path: /scalar 
-      elviaNetworkOnly: true
-    - path: /docs
-      elviaNetworkOnly: true
+# ingress:
+#   subdomain: core
+#   elviaNetworkOnly: false
+#   path: /demo-api
+  # paths:
+  #   - path: /scalar 
+  #     elviaNetworkOnly: true
+  #   - path: /docs
+  #     elviaNetworkOnly: true
 
 
 #Paths is added. Cannot be combined with top level path
 
 #Paths used when the top level ingress path is /demo-api
-ingress:
-  subdomain: core
-  paths:
-    - path: /demo-api
-      elviaNetworkOnly: false
-    - path: /demo-api/scalar # inherits stripPrefix from /demo-api, so the app sees /scalar
-      elviaNetworkOnly: true
-    - path: /demo-api/docs
-      elviaNetworkOnly: true
+# ingress:
+#   subdomain: core
+#   paths:
+#     - path: /demo-api
+#       elviaNetworkOnly: false
+#     - path: /demo-api/scalar # inherits stripPrefix from /demo-api, so the app sees /scalar
+#       elviaNetworkOnly: true
+#     - path: /demo-api/docs
+#       elviaNetworkOnly: true
 
-#Paths used when the top level ingress path is /
-ingress:
-  subdomain: core
-  paths:
-    - path: /
-      elviaNetworkOnly: false
-    - path: /scalar 
-      elviaNetworkOnly: true
-    - path: /docs
-      elviaNetworkOnly: true
+# #Paths used when the top level ingress path is /
+# ingress:
+#   subdomain: core
+#   paths:
+#     - path: /
+#       elviaNetworkOnly: false
+#     - path: /scalar 
+#       elviaNetworkOnly: true
+#     - path: /docs
+#       elviaNetworkOnly: true
 
 resources:
   limits:
