@@ -168,6 +168,151 @@ Create the host of the ingress
 {{- end }}
 
 {{/*
+Validate ingress.path / ingress.paths and return the routed paths as JSON: {"paths": [...], "strip": [...]}.
+strip holds the prefix each ingress.paths entry strips, or "" for none. An entry without stripPrefix inherits it from
+its nearest parent entry (the longest other entry whose path is a leading part of its own), or strips its own path when
+it has no parent. stripPrefix: true strips the entry's own path, false strips nothing, and stripPrefix: /prefix strips
+that leading part of the path.
+Use ingress.path (single route) or ingress.paths (list of routes), not both.
+Every entry in ingress.paths needs an explicit elviaNetworkOnly, and a top-level elviaNetworkOnly is not allowed.
+Entries are normalized by removing a trailing slash, so /demo-api/ matches like /demo-api.
+*/}}
+{{- define "ingress.routePaths" -}}
+{{- $paths := .Values.ingress.paths | default list -}}
+{{- if and .Values.ingress.path $paths }}
+{{- fail "ingress.path cannot be combined with ingress.paths. Move the path into ingress.paths and remove ingress.path." }}
+{{- end }}
+{{- if not $paths }}
+{{- dict "paths" (list (required "Missing .Values.ingress.path" .Values.ingress.path)) | toJson }}
+{{- else }}
+{{- if not (kindIs "slice" $paths) }}
+{{- fail "ingress.paths must be a list of entries with a path, e.g. - path: /docs" }}
+{{- end }}
+{{- if hasKey .Values.ingress "elviaNetworkOnly" }}
+{{- fail "ingress.elviaNetworkOnly cannot be set together with ingress.paths. Set elviaNetworkOnly (true or false) on every entry in ingress.paths instead." }}
+{{- end }}
+{{- $seen := list }}
+{{- /* Per entry: "__inherit__" (no stripPrefix), "__own__" (true), "" (false) or the prefix to strip. */}}
+{{- $explicit := list }}
+{{- range $i, $entry := $paths }}
+{{- if not $entry.path }}
+{{- fail (printf "Missing path in ingress.paths[%d]" $i) }}
+{{- end }}
+{{- if not (kindIs "bool" $entry.elviaNetworkOnly) }}
+{{- fail (printf "ingress.paths[%d].elviaNetworkOnly is required and must be true or false" $i) }}
+{{- end }}
+{{- if not (hasPrefix "/" $entry.path) }}
+{{- fail (printf "ingress.paths[%d].path must start with /, got %s" $i $entry.path) }}
+{{- end }}
+{{- $normalized := ternary $entry.path (trimSuffix "/" $entry.path) (eq $entry.path "/") }}
+{{- if has $normalized $seen }}
+{{- fail (printf "Duplicate path %s in ingress.paths" $normalized) }}
+{{- end }}
+{{- $seen = append $seen $normalized }}
+{{- $value := "__inherit__" }}
+{{- if hasKey $entry "stripPrefix" }}
+{{- if kindIs "bool" $entry.stripPrefix }}
+{{- $value = ternary "__own__" "" $entry.stripPrefix }}
+{{- else if kindIs "string" $entry.stripPrefix }}
+{{- $value = trimSuffix "/" $entry.stripPrefix }}
+{{- if or (not (hasPrefix "/" $value)) (not (or (eq $value $normalized) (hasPrefix (printf "%s/" $value) $normalized))) }}
+{{- fail (printf "ingress.paths[%d].stripPrefix %s must start with / and be a leading part of the path %s" $i $entry.stripPrefix $normalized) }}
+{{- end }}
+{{- else }}
+{{- fail (printf "ingress.paths[%d].stripPrefix must be true, false or the prefix to strip" $i) }}
+{{- end }}
+{{- end }}
+{{- $explicit = append $explicit $value }}
+{{- end }}
+{{- $strips := list }}
+{{- range $i, $own := $seen }}
+{{- $current := $i }}
+{{- $resolved := "" }}
+{{- $done := false }}
+{{- range $step := until (len $seen) }}
+{{- if not $done }}
+{{- $currentPath := index $seen $current }}
+{{- $value := index $explicit $current }}
+{{- if eq $value "__own__" }}
+{{- $resolved = $currentPath }}
+{{- $done = true }}
+{{- else if ne $value "__inherit__" }}
+{{- $resolved = $value }}
+{{- $done = true }}
+{{- else }}
+{{- $parent := -1 }}
+{{- $parentLength := 0 }}
+{{- range $j, $candidate := $seen }}
+{{- $candidatePrefix := ternary "/" (printf "%s/" $candidate) (eq $candidate "/") }}
+{{- if and (ne $j $current) (hasPrefix $candidatePrefix $currentPath) (gt (len $candidate) $parentLength) }}
+{{- $parent = $j }}
+{{- $parentLength = len $candidate }}
+{{- end }}
+{{- end }}
+{{- if lt $parent 0 }}
+{{- $resolved = $currentPath }}
+{{- $done = true }}
+{{- else }}
+{{- $current = $parent }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $strips = append $strips $resolved }}
+{{- end }}
+{{- dict "paths" $seen "strip" $strips | toJson }}
+{{- end }}
+{{- end }}
+{{/*
+Render one Traefik route rule of the IngressRoute (indent it 2 spaces under spec.routes).
+
+Arguments (dict):
+  root             the root context (.)
+  path             the PathPrefix to match
+  networkOnly      resolved elviaNetworkOnly flag for this rule
+  routemiddlewares resolved routemiddlewares for this rule (replaces the default middleware list)
+  stripPrefixName  name of the strip-prefix Middleware to use, empty to not strip the prefix
+*/}}
+{{- define "ingressroute.rule" -}}
+{{- $root := .root -}}
+- kind: Rule
+  match: Host(`{{ include "ingress.host" $root }}`) && PathPrefix(`{{ .path }}`)
+  {{- if and .networkOnly $root.Values.ingress.enforceApiManagement }}
+  {{- fail "ingress.elviaNetworkOnly cannot be combined with ingress.enforceApiManagement: calls through Api Management come from Api Management's IP, not the Elvia network, and would all be rejected." }}
+  {{- end }}
+  {{- if .routemiddlewares }}
+  {{- if .networkOnly }}
+  {{- fail (printf "ingress.elviaNetworkOnly cannot be combined with ingress.routemiddlewares (rule for path %s). Add {name: elvia-network-only, namespace: dns} to routemiddlewares instead." .path) }}
+  {{- end }}
+  middlewares: {{- toYaml .routemiddlewares | nindent 2 }}
+  {{- else }}
+  middlewares:
+  {{- if .stripPrefixName }}
+  - name: {{ .stripPrefixName }}
+  {{- end }}
+  {{- if .networkOnly }}
+  # Shared allowlist maintained by Core in 3lvia/argocd (dns namespace).
+  - name: elvia-network-only
+    namespace: dns
+  {{- end }}
+  - name: hsts-header
+    namespace: dns
+  - name: remove-metrics
+    namespace: dns
+  {{- end }}
+  services:
+    - name: {{ required "Missing .Values.name" $root.Values.name }}
+      {{- if $root.Values.service.port }}
+      port: {{ $root.Values.service.port }}
+      {{- else }}
+      port: 80
+      {{- end}}
+      {{- if $root.Values.ingress.stickysession }}
+      sticky: {{- toYaml $root.Values.ingress.stickysession | nindent 8 }}
+      {{- end}}
+{{- end }}
+
+{{/*
 Find the limits.cpu in millicores, but capped at 50m
 */}}
 {{- define "resources.limits.cpu.max50m" -}}

@@ -109,3 +109,501 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "ingress.elviaNetworkOnly cannot be combined with ingress.enforceApiManagement"
+  - it: paths render one rule and one stripprefix per entry with its own gate
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api"
+            elviaNetworkOnly: true
+          - path: "/demo-api/public"
+            elviaNetworkOnly: false
+          - path: "/docs"
+            elviaNetworkOnly: true
+    asserts:
+      - matchSnapshot: {}
+      - lengthEqual:
+          path: spec.routes
+          count: 3
+        documentIndex: 0
+      - equal:
+          path: spec.routes[0].middlewares
+          value:
+            - name: demo-api-stripprefix-0
+            - name: elvia-network-only
+              namespace: dns
+            - name: hsts-header
+              namespace: dns
+            - name: remove-metrics
+              namespace: dns
+        documentIndex: 0
+      - equal:
+          path: spec.routes[1].match
+          value: Host(`core.dev-elvia.io`) && PathPrefix(`/demo-api/public`)
+        documentIndex: 0
+      - equal:
+          path: spec.routes[1].middlewares
+          value:
+            - name: demo-api-stripprefix-1
+            - name: hsts-header
+              namespace: dns
+            - name: remove-metrics
+              namespace: dns
+        documentIndex: 0
+      - equal:
+          path: spec.routes[2].middlewares[1]
+          value:
+            name: elvia-network-only
+            namespace: dns
+        documentIndex: 0
+      - hasDocuments:
+          count: 4
+  - it: paths use only the indexed stripprefix names and never <name>-stripprefix
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api"
+            elviaNetworkOnly: false
+    asserts:
+      - equal:
+          path: metadata.name
+          value: demo-api-stripprefix-0
+        documentIndex: 1
+  - it: a path outside the others gets its own gate and stripprefix
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api"
+            elviaNetworkOnly: false
+          - path: /docs
+            elviaNetworkOnly: true
+    asserts:
+      - equal:
+          path: spec.routes[1].match
+          value: Host(`core.dev-elvia.io`) && PathPrefix(`/docs`)
+        documentIndex: 0
+      - notContains:
+          path: spec.routes[0].middlewares
+          content:
+            name: elvia-network-only
+            namespace: dns
+        documentIndex: 0
+      - contains:
+          path: spec.routes[1].middlewares
+          content:
+            name: elvia-network-only
+            namespace: dns
+        documentIndex: 0
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /docs
+        documentIndex: 2
+  - it: stripPrefix false skips the stripprefix middleware for that entry only
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api/raw"
+            elviaNetworkOnly: false
+            stripPrefix: false
+          - path: "/demo-api/stripped"
+            elviaNetworkOnly: false
+    asserts:
+      - equal:
+          path: spec.routes[0].middlewares[0].name
+          value: hsts-header
+        documentIndex: 0
+      - equal:
+          path: spec.routes[1].middlewares[0].name
+          value: demo-api-stripprefix-1
+        documentIndex: 0
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /demo-api/stripped
+        documentIndex: 1
+  - it: a trailing slash is removed from an entry
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api/"
+            elviaNetworkOnly: false
+    asserts:
+      - equal:
+          path: spec.routes[0].match
+          value: Host(`core.dev-elvia.io`) && PathPrefix(`/demo-api`)
+        documentIndex: 0
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /demo-api
+        documentIndex: 1
+  - it: an entry can set its own routemiddlewares and override the top-level ones
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        routemiddlewares:
+          - name: hsts-header
+            namespace: dns
+        paths:
+          - path: "/demo-api/inherit"
+            elviaNetworkOnly: false
+          - path: "/demo-api/own"
+            elviaNetworkOnly: false
+            routemiddlewares:
+              - name: demo-api-stripprefix-1
+              - name: remove-metrics
+                namespace: dns
+    asserts:
+      - equal:
+          path: spec.routes[0].middlewares
+          value:
+            - name: hsts-header
+              namespace: dns
+        documentIndex: 0
+      - equal:
+          path: spec.routes[1].middlewares
+          value:
+            - name: demo-api-stripprefix-1
+            - name: remove-metrics
+              namespace: dns
+        documentIndex: 0
+  - it: an entry with elviaNetworkOnly true and routemiddlewares fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api/admin"
+            elviaNetworkOnly: true
+            routemiddlewares:
+              - name: hsts-header
+                namespace: dns
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.elviaNetworkOnly cannot be combined with ingress.routemiddlewares"
+  - it: top-level routemiddlewares with a gated entry fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        routemiddlewares:
+          - name: hsts-header
+            namespace: dns
+        paths:
+          - path: "/demo-api/admin"
+            elviaNetworkOnly: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.elviaNetworkOnly cannot be combined with ingress.routemiddlewares"
+  - it: an entry with elviaNetworkOnly together with enforceApiManagement fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: api
+        enforceApiManagement: true
+        paths:
+          - path: "/demo-api/admin"
+            elviaNetworkOnly: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.elviaNetworkOnly cannot be combined with ingress.enforceApiManagement"
+  - it: enforceApiManagement with an explicit false entry renders
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: api
+        enforceApiManagement: true
+        paths:
+          - path: "/demo-api/public"
+            elviaNetworkOnly: false
+    asserts:
+      - equal:
+          path: spec.tls.options.name
+          value: pki
+        documentIndex: 0
+  - it: an entry without elviaNetworkOnly fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api"
+            elviaNetworkOnly: false
+          - path: "/demo-api/admin"
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.paths\\[1\\].elviaNetworkOnly is required and must be true or false"
+  - it: a non-boolean elviaNetworkOnly on an entry fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api"
+            elviaNetworkOnly: "yes"
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.paths\\[0\\].elviaNetworkOnly is required and must be true or false"
+  - it: a top-level elviaNetworkOnly together with paths fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        elviaNetworkOnly: false
+        paths:
+          - path: "/demo-api"
+            elviaNetworkOnly: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.elviaNetworkOnly cannot be set together with ingress.paths"
+  - it: path together with paths fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        path: "/demo-api"
+        paths:
+          - path: "/docs"
+            elviaNetworkOnly: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.path cannot be combined with ingress.paths"
+  - it: neither path nor paths fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+    asserts:
+      - failedTemplate:
+          errorPattern: "Missing .Values.ingress.path"
+  - it: an entry without path fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - elviaNetworkOnly: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "Missing path in ingress.paths\\[0\\]"
+  - it: a duplicate path fails, also when only a trailing slash differs
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api/a"
+            elviaNetworkOnly: false
+          - path: "/demo-api/a/"
+            elviaNetworkOnly: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "Duplicate path /demo-api/a"
+  - it: an entry without a leading slash fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: docs
+            elviaNetworkOnly: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.paths\\[0\\].path must start with /"
+  - it: paths that is not a list fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          path: /docs
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.paths must be a list"
+  - it: stripPrefix as a string strips that prefix instead of the entry path
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api/docs"
+            elviaNetworkOnly: true
+            stripPrefix: /demo-api/
+          - path: "/demo-api/v1"
+            elviaNetworkOnly: false
+    asserts:
+      - equal:
+          path: spec.routes[0].match
+          value: Host(`core.dev-elvia.io`) && PathPrefix(`/demo-api/docs`)
+        documentIndex: 0
+      - equal:
+          path: spec.routes[0].middlewares[0].name
+          value: demo-api-stripprefix-0
+        documentIndex: 0
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /demo-api
+        documentIndex: 1
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /demo-api/v1
+        documentIndex: 2
+  - it: a stripPrefix that is not a leading part of the path fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api/docs"
+            elviaNetworkOnly: true
+            stripPrefix: /demo
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.paths\\[0\\].stripPrefix /demo must start with / and be a leading part of the path /demo-api/docs"
+  - it: a stripPrefix that is neither boolean nor string fails
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api/docs"
+            elviaNetworkOnly: true
+            stripPrefix: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.paths\\[0\\].stripPrefix must be true, false or the prefix to strip"
+  - it: an entry without stripPrefix inherits it from its parent entry
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api"
+            elviaNetworkOnly: false
+          - path: "/demo-api/docs"
+            elviaNetworkOnly: true
+    asserts:
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /demo-api
+        documentIndex: 1
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /demo-api
+        documentIndex: 2
+      - equal:
+          path: spec.routes[1].middlewares[0].name
+          value: demo-api-stripprefix-1
+        documentIndex: 0
+  - it: inheritance follows the nearest parent and chains through entries without stripPrefix
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/a/b/c"
+            elviaNetworkOnly: true
+          - path: "/a"
+            elviaNetworkOnly: false
+            stripPrefix: "/a"
+          - path: "/a/b"
+            elviaNetworkOnly: false
+    asserts:
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /a
+        documentIndex: 1
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /a
+        documentIndex: 2
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /a
+        documentIndex: 3
+  - it: a parent with stripPrefix false makes the child strip nothing
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api"
+            elviaNetworkOnly: false
+            stripPrefix: false
+          - path: "/demo-api/docs"
+            elviaNetworkOnly: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.routes[1].middlewares[0].name
+          value: elvia-network-only
+        documentIndex: 0
+  - it: stripPrefix true on a child strips its own path instead of inheriting
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api"
+            elviaNetworkOnly: false
+          - path: "/demo-api/docs"
+            elviaNetworkOnly: true
+            stripPrefix: true
+    asserts:
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /demo-api/docs
+        documentIndex: 2
+  - it: a path that only shares a name prefix is not a parent
+    values:
+      - values/ingressroute-base.yaml
+    set:
+      ingress:
+        subdomain: core
+        paths:
+          - path: "/demo-api"
+            elviaNetworkOnly: false
+          - path: "/demo-api-v2"
+            elviaNetworkOnly: false
+    asserts:
+      - equal:
+          path: spec.stripPrefix.prefixes[0]
+          value: /demo-api-v2
+        documentIndex: 2

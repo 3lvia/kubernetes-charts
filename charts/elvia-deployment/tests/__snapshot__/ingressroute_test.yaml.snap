@@ -60,3 +60,79 @@ ingressroute snapshot should match:
       stripPrefix:
         prefixes:
           - /demo-api
+paths render one rule and one stripprefix per entry with its own gate:
+  1: |
+    apiVersion: traefik.io/v1alpha1
+    kind: IngressRoute
+    metadata:
+      name: demo-api
+      namespace: core
+    spec:
+      routes:
+        - kind: Rule
+          match: Host(`core.dev-elvia.io`) && PathPrefix(`/demo-api`)
+          middlewares:
+            - name: demo-api-stripprefix-0
+            - name: elvia-network-only
+              namespace: dns
+            - name: hsts-header
+              namespace: dns
+            - name: remove-metrics
+              namespace: dns
+          services:
+            - name: demo-api
+              port: 80
+        - kind: Rule
+          match: Host(`core.dev-elvia.io`) && PathPrefix(`/demo-api/public`)
+          middlewares:
+            - name: demo-api-stripprefix-1
+            - name: hsts-header
+              namespace: dns
+            - name: remove-metrics
+              namespace: dns
+          services:
+            - name: demo-api
+              port: 80
+        - kind: Rule
+          match: Host(`core.dev-elvia.io`) && PathPrefix(`/docs`)
+          middlewares:
+            - name: demo-api-stripprefix-2
+            - name: elvia-network-only
+              namespace: dns
+            - name: hsts-header
+              namespace: dns
+            - name: remove-metrics
+              namespace: dns
+          services:
+            - name: demo-api
+              port: 80
+  2: |
+    apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: demo-api-stripprefix-0
+      namespace: core
+    spec:
+      stripPrefix:
+        prefixes:
+          - /demo-api
+  3: |
+    apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: demo-api-stripprefix-1
+      namespace: core
+    spec:
+      stripPrefix:
+        prefixes:
+          - /demo-api
+  4: |
+    apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: demo-api-stripprefix-2
+      namespace: core
+    spec:
+      stripPrefix:
+        prefixes:
+          - /docs

@@ -85,15 +85,24 @@
 
 # ingress:
 #   subdomain: github-repository-team-adder
-#   path: "/mypath"
+#   path: "/mypath" # Single route. Use either path or paths, not both.
 #   port: 80 # 80 default
 #   enforceApiManagement: false # Enable to only allow calls coming from Api Management. If true the subdomain MUST be 'api'.
-#   elviaNetworkOnly: false # Enable to only allow calls from the Elvia office network and VPN (AKS and GKE, not the sandbox cluster). A network gate, not authentication. Cannot be combined with routemiddlewares or enforceApiManagement.
+#   elviaNetworkOnly: false # Enable to only allow calls from the Elvia office network and VPN (AKS and GKE). A network gate, not authentication. Applies to path. Not allowed together with paths (set it on each entry instead). Cannot be combined with routemiddlewares or enforceApiManagement on the same route.
 #   routemiddlewares:
 #     - name: hsts-header
 #       namespace: dns
 #     - name: remove-metrics
 #       namespace: dns
+#   paths: # Alternative to path for several routes on one host. Remove path (and ingress.elviaNetworkOnly) when using paths. Each entry starts with /. Traefik picks the longest matching PathPrefix. Other paths are not routed.
+#     - path: "/mypath/v1"
+#       elviaNetworkOnly: false # Required on every entry: true = only from the Elvia network and VPN, false = open.
+#     - path: "/mypath/swagger"
+#       elviaNetworkOnly: true
+#       stripPrefix: "/mypath"  # Default: inherited from the nearest parent entry (the longest other path this one starts with), else the whole path is stripped. true = strip this entry's own path, false = strip nothing, a string = strip only that leading part (Middleware <name>-stripprefix-<index>).
+#       routemiddlewares:       # Optional. Replaces ingress.routemiddlewares for this path (not with elviaNetworkOnly: true); can reference <name>-stripprefix-<index>.
+#         - name: hsts-header
+#           namespace: dns
 #   stickysession:
 #     cookie: {}
 

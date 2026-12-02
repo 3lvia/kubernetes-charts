@@ -1,4 +1,9 @@
 {{- if .Values.ingress -}}
+{{- $name := required "Missing .Values.name" .Values.name -}}
+{{- $route := include "ingress.routePaths" . | fromJson -}}
+{{- $routePaths := $route.paths -}}
+{{- $strips := $route.strip | default list -}}
+{{- $entries := .Values.ingress.paths | default list -}}
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -6,39 +11,22 @@ metadata:
   namespace: {{ required "Missing .Values.namespace" .Values.namespace }}
 spec:
   routes:
-  - kind: Rule
-    match: Host(`{{ include "ingress.host" . }}`) && PathPrefix(`{{ required "Missing .Values.ingress.path" .Values.ingress.path }}`)
-    {{- if and .Values.ingress.elviaNetworkOnly .Values.ingress.enforceApiManagement }}
-    {{- fail "ingress.elviaNetworkOnly cannot be combined with ingress.enforceApiManagement: calls through Api Management come from Api Management's IP, not the Elvia network, and would all be rejected." }}
-    {{- end }}
-    {{- if .Values.ingress.routemiddlewares }}
-    {{- if .Values.ingress.elviaNetworkOnly }}
-    {{- fail "ingress.elviaNetworkOnly cannot be combined with ingress.routemiddlewares. Add {name: elvia-network-only, namespace: dns} to routemiddlewares instead." }}
-    {{- end }}
-    middlewares: {{- toYaml .Values.ingress.routemiddlewares | nindent 4 }}
-    {{- else }}
-    middlewares:
-    - name: {{ required "Missing .Values.name" .Values.name }}-stripprefix
-    {{- if .Values.ingress.elviaNetworkOnly }}
-    # Shared allowlist maintained by Core in 3lvia/argocd (dns namespace).
-    - name: elvia-network-only
-      namespace: dns
-    {{- end }}
-    - name: hsts-header
-      namespace: dns
-    - name: remove-metrics
-      namespace: dns
-    {{- end }}
-    services:
-      - name: {{ required "Missing .Values.name" .Values.name }}
-        {{- if .Values.service.port }}
-        port: {{ .Values.service.port }}
-        {{- else }}
-        port: 80
-        {{- end}}
-        {{- if .Values.ingress.stickysession }}
-        sticky: {{- toYaml .Values.ingress.stickysession | nindent 10 }}
-        {{- end}}
+  {{- if .Values.ingress.path }}
+  {{- include "ingressroute.rule" (dict "root" . "path" .Values.ingress.path "networkOnly" .Values.ingress.elviaNetworkOnly "routemiddlewares" .Values.ingress.routemiddlewares "stripPrefixName" (printf "%s-stripprefix" $name)) | nindent 2 }}
+  {{- end }}
+  {{- range $i, $entry := $entries }}
+  {{- $networkOnly := $entry.elviaNetworkOnly }}
+  {{- /* routemiddlewares on an entry replaces the top-level list. */}}
+  {{- $routemiddlewares := $.Values.ingress.routemiddlewares }}
+  {{- if hasKey $entry "routemiddlewares" }}
+  {{- $routemiddlewares = $entry.routemiddlewares }}
+  {{- end }}
+  {{- $stripPrefixName := "" }}
+  {{- if index $strips $i }}
+  {{- $stripPrefixName = printf "%s-stripprefix-%d" $name $i }}
+  {{- end }}
+  {{- include "ingressroute.rule" (dict "root" $ "path" (index $routePaths $i) "networkOnly" $networkOnly "routemiddlewares" $routemiddlewares "stripPrefixName" $stripPrefixName) | nindent 2 }}
+  {{- end }}
   {{- if .Values.ingress.enforceApiManagement}}
   {{- if ne .Values.ingress.subdomain "api"}}
   {{- fail "If ingress.enforceApiManagement is enabled, the subdomain must be api." }}
@@ -48,16 +36,33 @@ spec:
       name: pki
       namespace: vault
   {{- end }}
+{{- if .Values.ingress.path }}
 ---
 # Strip prefix
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
-  name: {{ required "Missing .Values.name" .Values.name }}-stripprefix
+  name: {{ $name }}-stripprefix
   namespace: {{ required "Missing .Values.namespace" .Values.namespace }}
 spec:
   stripPrefix:
     prefixes:
-      - {{ required "Missing .Values.ingress.path" .Values.ingress.path }}
+      - {{ .Values.ingress.path }}
+{{- end }}
+{{- range $i, $entry := $entries }}
+{{- if index $strips $i }}
+---
+# Strip prefix
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $name }}-stripprefix-{{ $i }}
+  namespace: {{ required "Missing .Values.namespace" $.Values.namespace }}
+spec:
+  stripPrefix:
+    prefixes:
+      - {{ index $strips $i }}
+{{- end }}
+{{- end }}
 
 {{- end }}

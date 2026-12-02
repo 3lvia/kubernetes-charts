@@ -23,16 +23,18 @@ spec:
     - host: {{ include "ingress.host" . }}
       http:
         paths:
-          - path: {{ required "Missing .Values.ingress.path" .Values.ingress.path }}
+          {{- range (include "ingress.routePaths" . | fromJson).paths }}
+          - path: {{ . }}
             pathType: Exact
             backend:
               service: 
-                name: {{ required "Missing .Values.name" .Values.name }}
-                {{- if .Values.ingress.port }}
+                name: {{ required "Missing .Values.name" $.Values.name }}
+                {{- if $.Values.ingress.port }}
                 port: 
-                  number: {{ .Values.ingress.port }}
+                  number: {{ $.Values.ingress.port }}
                 {{- else }}
                 port: 
                   number: 80
                 {{- end}}
+          {{- end }}
   {{- end }}
