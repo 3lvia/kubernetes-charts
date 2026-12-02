@@ -20,9 +20,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Import helm-unittest signing key
+        run: |
+          curl -fsSL \
+            https://raw.githubusercontent.com/helm-unittest/helm-unittest/main/public-key.asc \
+            | gpg --import
+          gpg --export > ~/.gnupg/pubring.gpg
+
       - name: Run unit tests
         run: |
-          helm plugin install https://github.com/helm-unittest/helm-unittest.git
+          helm plugin install oci://ghcr.io/helm-unittest/helm-unittest/unittest:1.2.1
           helm unittest charts/elvia-deployment
           helm unittest charts/elvia-statefulset
           helm unittest charts/elvia-job
