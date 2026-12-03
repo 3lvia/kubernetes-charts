@@ -11,21 +11,21 @@ This allows you to quickly validate Helm chart changes or deployment configurati
 
 | File | Purpose |
 | --- | --- |
-| `set-image-tag.ps1` | Reads the deployed `demo-api` image tag from a cluster and exports it as `DEMO_API_IMAGE_TAG`. |
+| `set-application.ps1` | Takes the application name (also the values file name) and exports it as `APPLICATION`, plus the deployed image tag as `IMAGE_TAG`. |
 | `render-manifest.cmd` | Renders the manifests locally with `helm template`. |
 | `dryrun-helm.cmd` | Runs `helm upgrade --install --dry-run=server` against `atlasclustersandbox`. |
-| `apply-helm.cmd` | Installs/upgrades `demo-api` in the `core` namespace on `atlasclustersandbox`. |
-| `values-demo-api.yaml` | Values used by the scripts. |
+| `apply-helm.cmd` | Installs/upgrades `$APPLICATION` in the `core` namespace on `atlasclustersandbox`. |
+| `values-<application>.yaml` | Values used by the scripts, e.g. `values-demo-api.yaml`. |
 
 ## Usage
 
 Run from PowerShell in this folder:
 
 ```powershell
-# 1. Set the image tag (defaults to reading it from atlasclusterdev)
-.\set-image-tag.ps1
-# or read it from another cluster
-.\set-image-tag.ps1 -SourceContext atlasclustersandbox
+# 1. Set the application (values-<application>.yaml); the image tag is read from atlasclusterdev by default
+.\set-application.ps1 -Application demo-api
+# or read the tag from another cluster
+.\set-application.ps1 -Application demo-api -SourceContext atlasclustersandbox
 
 # 2. Render, dry-run or apply
 .\render-manifest.cmd
@@ -33,10 +33,10 @@ Run from PowerShell in this folder:
 .\apply-helm.cmd
 ```
 
-The `.cmd` scripts fail if `DEMO_API_IMAGE_TAG` is not set. The variable only lives in the current
-PowerShell session, so run `set-image-tag.ps1` again in a new terminal.
+The `.cmd` scripts fail if `APPLICATION` or `IMAGE_TAG` is not set. The variables only live in the current
+PowerShell session, so run `set-application.ps1` again in a new terminal.
 
-The tag is read from `atlasclusterdev` by default because dev receives new `demo-api` builds first.
+The tag is read from `atlasclusterdev` by default because dev receives new builds first.
 Sandbox only runs what was last applied to it, so reading from sandbox re-applies its own (possibly old) image.
 
 `labels.commitHash` is derived from the first 7 characters of the image tag.
