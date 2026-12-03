@@ -89,6 +89,7 @@
 #   port: 80 # 80 default
 #   enforceApiManagement: false # Enable to only allow calls coming from Api Management. If true the subdomain MUST be 'api'.
 #   elviaNetworkOnly: false # Enable to only allow calls from the Elvia office network and VPN (AKS and GKE, not the sandbox cluster). A network gate, not authentication. Cannot be combined with routemiddlewares or enforceApiManagement.
+#   elviaEntraIDOnly: false # PoC. Enable to require sign-in with Elvia Entra ID (Core-Test app registration) through an oauth2-proxy deployed in the app namespace. Requires secret <name>-oauth2-proxy with keys client-secret and cookie-secret, and redirect URI https://<host><path>/oauth2/callback on the app registration. Cannot be combined with routemiddlewares or enforceApiManagement.
 #   routemiddlewares:
 #     - name: hsts-header
 #       namespace: dns

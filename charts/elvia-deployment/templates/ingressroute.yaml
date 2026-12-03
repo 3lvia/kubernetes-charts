@@ -11,9 +11,15 @@ spec:
     {{- if and .Values.ingress.elviaNetworkOnly .Values.ingress.enforceApiManagement }}
     {{- fail "ingress.elviaNetworkOnly cannot be combined with ingress.enforceApiManagement: calls through Api Management come from Api Management's IP, not the Elvia network, and would all be rejected." }}
     {{- end }}
+    {{- if and .Values.ingress.elviaEntraIDOnly .Values.ingress.enforceApiManagement }}
+    {{- fail "ingress.elviaEntraIDOnly cannot be combined with ingress.enforceApiManagement: Api Management does not sign in with Entra ID through the browser flow." }}
+    {{- end }}
     {{- if .Values.ingress.routemiddlewares }}
     {{- if .Values.ingress.elviaNetworkOnly }}
     {{- fail "ingress.elviaNetworkOnly cannot be combined with ingress.routemiddlewares. Add {name: elvia-network-only, namespace: dns} to routemiddlewares instead." }}
+    {{- end }}
+    {{- if .Values.ingress.elviaEntraIDOnly }}
+    {{- fail "ingress.elviaEntraIDOnly cannot be combined with ingress.routemiddlewares. Add {name: <name>-entraid-only, namespace: <namespace>} to routemiddlewares instead." }}
     {{- end }}
     middlewares: {{- toYaml .Values.ingress.routemiddlewares | nindent 4 }}
     {{- else }}
@@ -23,6 +29,10 @@ spec:
     # Shared allowlist maintained by Core in 3lvia/argocd (dns namespace).
     - name: elvia-network-only
       namespace: dns
+    {{- end }}
+    {{- if .Values.ingress.elviaEntraIDOnly }}
+    # Sign-in through the oauth2-proxy rendered by oauth2proxy.yaml (Core-Test app registration).
+    - name: {{ required "Missing .Values.name" .Values.name }}-entraid-only
     {{- end }}
     - name: hsts-header
       namespace: dns
@@ -39,6 +49,18 @@ spec:
         {{- if .Values.ingress.stickysession }}
         sticky: {{- toYaml .Values.ingress.stickysession | nindent 10 }}
         {{- end}}
+  {{- if .Values.ingress.elviaEntraIDOnly }}
+  # Sign-in start and callback must bypass the auth middleware.
+  - kind: Rule
+    match: Host(`{{ include "ingress.host" . }}`) && PathPrefix(`{{ .Values.ingress.path | trimSuffix "/" }}/oauth2`)
+    priority: 1000
+    middlewares:
+    - name: hsts-header
+      namespace: dns
+    services:
+      - name: {{ .Values.name }}-oauth2-proxy
+        port: 4180
+  {{- end }}
   {{- if .Values.ingress.enforceApiManagement}}
   {{- if ne .Values.ingress.subdomain "api"}}
   {{- fail "If ingress.enforceApiManagement is enabled, the subdomain must be api." }}

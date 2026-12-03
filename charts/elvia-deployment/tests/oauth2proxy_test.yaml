@@ -1,0 +1,47 @@
+suite: test oauth2proxy
+templates:
+  - oauth2proxy.yaml
+tests:
+  - it: renders proxy deployment, service and middleware
+    set:
+      name: demo-api
+      namespace: core
+      environment: dev
+      replicaCount: 1
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 400m
+          memory: 500Mi
+      ingress:
+        subdomain: core
+        path: "/demo-api"
+        elviaEntraIDOnly: true
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: spec.forwardAuth.address
+          value: http://demo-api-oauth2-proxy.core.svc.cluster.local:4180/
+        documentIndex: 2
+  - it: renders nothing when disabled
+    set:
+      name: demo-api
+      namespace: core
+      environment: dev
+      replicaCount: 1
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 400m
+          memory: 500Mi
+      ingress:
+        subdomain: core
+        path: "/demo-api"
+    asserts:
+      - hasDocuments:
+          count: 0

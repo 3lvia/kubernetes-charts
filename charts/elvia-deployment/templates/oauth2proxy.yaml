@@ -1,0 +1,165 @@
+{{- if and .Values.ingress .Values.ingress.elviaEntraIDOnly -}}
+{{- $name := required "Missing .Values.name" .Values.name }}
+{{- $namespace := required "Missing .Values.namespace" .Values.namespace }}
+{{- $path := required "Missing .Values.ingress.path" .Values.ingress.path | trimSuffix "/" }}
+{{- $prefix := printf "%s/oauth2" $path }}
+{{- /* PoC: Core-Test app registration (single tenant, Elvia only). */}}
+{{- $clientId := "6a511df9-0f47-424a-b2a3-a1863307c4da" }}
+{{- $tenantId := "2186a6ec-c227-4291-9806-d95340bf439d" }}
+{{- $proxy := printf "%s-oauth2-proxy" $name }}
+{{- $signIn := `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elvia - Sign in</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #f4f4f4; font-family: Segoe UI, Arial, sans-serif; color: #262626; }
+  .card { background: #fff; max-width: 420px; padding: 40px; border-radius: 8px; box-shadow: 0 2px 12px rgba(0,0,0,.12); text-align: center; }
+  h1 { margin: 0 0 8px; font-size: 28px; }
+  p { margin: 0 0 24px; line-height: 1.5; }
+  .button { display: inline-block; box-sizing: border-box; width: 100%; padding: 12px 24px; border: 0; border-radius: 4px; background: #29d305; color: #262626; font-size: 16px; font-weight: 600; text-decoration: none; cursor: pointer; }
+  .button:hover { background: #22b004; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body data-auth="{{.ProxyPrefix}}/auth">
+<main class="card">
+  <h1>Elvia</h1>
+  <p id="message">This application is only available to Elvia employees. Sign in with your Elvia account to continue.</p>
+  <form id="signin" method="GET" action="{{.ProxyPrefix}}/start">
+    <input type="hidden" name="rd" value="{{.Redirect}}">
+    <button class="button" type="submit">Sign in</button>
+  </form>
+  <a id="continue" class="button" href="{{.Redirect}}" hidden>Continue to app</a>
+</main>
+<script>
+  fetch(document.body.dataset.auth, { credentials: "same-origin" })
+    .then(function (r) {
+      if (r.ok) {
+        document.getElementById("signin").hidden = true;
+        document.getElementById("continue").hidden = false;
+        document.getElementById("message").textContent = "You are signed in.";
+      }
+    })
+    .catch(function () {});
+</script>
+</body>
+</html>
+` }}apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $proxy }}
+  namespace: {{ $namespace }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ $proxy }}
+  template:
+    metadata:
+      labels:
+        app: {{ $proxy }}
+      annotations:
+        checksum/templates: {{ $signIn | sha256sum }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        supplementalGroups: [1001]
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: oauth2-proxy
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.7.1
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          args:
+            - --provider=oidc
+            - --scope=openid
+            - --oidc-email-claim=sub
+            - --oidc-issuer-url=https://login.microsoftonline.com/{{ $tenantId }}/v2.0
+            - --client-id={{ $clientId }}
+            - --http-address=0.0.0.0:4180
+            - --proxy-prefix={{ $prefix }}
+            - --redirect-url=https://{{ include "ingress.host" . }}{{ $prefix }}/callback
+            - --upstream=static://202
+            - --email-domain=*
+            - --reverse-proxy=true
+            - --set-xauthrequest=true
+            - --cookie-secure=true
+            - --cookie-samesite=none
+            - --cookie-path={{ $path | default "/" }}
+            - --whitelist-domain={{ include "ingress.host" . }}
+            - --custom-templates-dir=/templates
+          env:
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $proxy }}
+                  key: client-secret
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $proxy }}
+                  key: cookie-secret
+          volumeMounts:
+            - name: templates
+              mountPath: /templates
+              readOnly: true
+          ports:
+            - containerPort: 4180
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+      volumes:
+        - name: templates
+          configMap:
+            name: {{ $proxy }}-templates
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $proxy }}
+  namespace: {{ $namespace }}
+spec:
+  selector:
+    app: {{ $proxy }}
+  ports:
+    - port: 4180
+      targetPort: 4180
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $name }}-entraid-only
+  namespace: {{ $namespace }}
+spec:
+  forwardAuth:
+    address: http://{{ $proxy }}.{{ $namespace }}.svc.cluster.local:4180/
+    trustForwardHeader: true
+    authResponseHeaders:
+      - X-Auth-Request-User
+      - X-Auth-Request-Email
+      - X-Auth-Request-Access-Token
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $proxy }}-templates
+  namespace: {{ $namespace }}
+data:
+  sign_in.html: |
+{{ $signIn | indent 4 }}
+{{- end }}
