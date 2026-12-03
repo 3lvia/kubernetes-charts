@@ -1,0 +1,59 @@
+name: demo-elvid-bff
+namespace: core
+microserviceType: webapi
+
+replicaCount: 1
+
+azureWorkloadIdentity: true
+
+env:
+  - name: ASPNETCORE_URLS
+    value: http://+:8080
+
+service:
+  port: 80
+  targetPort: 8080
+
+# The chart supports a single ingress path and ElvID rejects client domains with a path, so the app owns
+# its own host and is served at the root..
+ingress:
+  subdomain: demo-elvid-bff
+  path: /
+  elviaNetworkOnly: true
+
+resources:
+  limits:
+    cpu: 200m
+    memory: 384Mi
+  requests:
+    cpu: 100m
+    memory: 256Mi
+
+readinessProbe:
+  httpGet:
+    path: /health
+    port: 8080
+    scheme: HTTP
+  initialDelaySeconds: 15
+  periodSeconds: 15
+  timeoutSeconds: 3
+
+livenessProbe:
+  httpGet:
+    path: /health
+    port: 8080
+    scheme: HTTP
+  initialDelaySeconds: 15
+  periodSeconds: 15
+  failureThreshold: 5
+  timeoutSeconds: 3
+
+startupProbe:
+  httpGet:
+    path: /health
+    port: 8080
+    scheme: HTTP
+  initialDelaySeconds: 15
+  periodSeconds: 3
+  failureThreshold: 30
+  timeoutSeconds: 2
